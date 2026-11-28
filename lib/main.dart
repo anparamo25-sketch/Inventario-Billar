@@ -319,7 +319,132 @@ Future<Map<String,dynamic>?> _confirmClosingAttendance(BuildContext context) asy
   return result;
 }
 class History extends StatefulWidget{final List<Day> history;const History({super.key,required this.history});@override State<History> createState()=>_HistoryState();}
-class _HistoryState extends State<History>{String? month;@override Widget build(BuildContext c){final all=[...widget.history]..sort((a,b)=>b.date.compareTo(a.date));final months=all.map((r)=>DateFormat('yyyy-MM').format(r.date)).toSet().toList();month??=(months.isEmpty?null:months.first);final rs=all.where((r)=>month==null||DateFormat('yyyy-MM').format(r.date)==month).toList();return ListView(padding:const EdgeInsets.all(16),children:[const Text('Historial por meses',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),if(months.isNotEmpty)DropdownButtonFormField<String>(value:month,items:months.map((m)=>DropdownMenuItem(value:m,child:Text(m))).toList(),onChanged:(v)=>setState(()=>month=v),decoration:const InputDecoration(labelText:'Mes')),if(rs.isNotEmpty) ...[FilledButton.icon(onPressed:()=>PdfReport.makeMonth(rs,month!),icon:const Icon(Icons.picture_as_pdf),label:const Text('Generar PDF del mes')),FilledButton.icon(onPressed:()=>PdfReport.makeQuincena(rs,month!,1),icon:const Icon(Icons.picture_as_pdf),label:const Text('PDF quincena 1–15')),FilledButton.icon(onPressed:()=>PdfReport.makeQuincena(rs,month!,2),icon:const Icon(Icons.picture_as_pdf),label:const Text('PDF quincena 16–fin'))],const SizedBox(height:8),...rs.map((r){final diff=r.difference==0?'Exacto':r.difference<0?'Faltante':'Sobrante';return Card(child:ExpansionTile(title:Text(DateFormat('dd/MM/yyyy').format(r.date)),subtitle:Text('Ventas C\$'+r.sales.toString()+' • '+diff),children:[ListTile(title:const Text('Gastos'),trailing:Text('C\$'+r.expenses.toString())),ListTile(title:const Text('Esperado'),trailing:Text('C\$'+r.expected.toString())),ListTile(title:const Text('Contado'),trailing:Text('C\$'+r.actual.toString())),ListTile(title:const Text('Diferencia'),trailing:Text('C\$'+r.difference.toString())),ListTile(title:const Text('Préstamos'),trailing:Text('C\$'+r.loans.fold(0,(s,x)=>s+x.amount).toString())),ListTile(title:const Text('Consumos'),trailing:Text('C\));}),if(rs.isEmpty)const Text('No hay jornadas cerradas en este mes.')]);}}
+class _HistoryState extends State<History> {
+  String? month;
+
+  @override
+  Widget build(BuildContext context) {
+    final all = [...widget.history]
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final months = all
+        .map((day) => DateFormat('yyyy-MM').format(day.date))
+        .toSet()
+        .toList();
+    month ??= months.isEmpty ? null : months.first;
+
+    final selectedDays = all
+        .where((day) =>
+            month == null ||
+            DateFormat('yyyy-MM').format(day.date) == month)
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text(
+          'Historial por meses',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        ),
+        if (months.isNotEmpty)
+          DropdownButtonFormField<String>(
+            value: month,
+            items: months
+                .map((value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(value),
+                    ))
+                .toList(),
+            onChanged: (value) => setState(() => month = value),
+            decoration: const InputDecoration(labelText: 'Mes'),
+          ),
+        if (selectedDays.isNotEmpty) ...[
+          FilledButton.icon(
+            onPressed: () => PdfReport.makeMonth(selectedDays, month!),
+            icon: const Icon(Icons.picture_as_pdf),
+            label: const Text('Generar PDF del mes'),
+          ),
+          FilledButton.icon(
+            onPressed: () => PdfReport.makeQuincena(selectedDays, month!, 1),
+            icon: const Icon(Icons.picture_as_pdf),
+            label: const Text('PDF quincena 1–15'),
+          ),
+          FilledButton.icon(
+            onPressed: () => PdfReport.makeQuincena(selectedDays, month!, 2),
+            icon: const Icon(Icons.picture_as_pdf),
+            label: const Text('PDF quincena 16–fin'),
+          ),
+        ],
+        const SizedBox(height: 8),
+        ...selectedDays.map((day) {
+          final differenceLabel = day.difference == 0
+              ? 'Exacto'
+              : day.difference < 0
+                  ? 'Faltante'
+                  : 'Sobrante';
+          final ownersText = day.closingOwners.isEmpty
+              ? 'No registrado'
+              : day.closingOwners.join(', ');
+
+          return Card(
+            child: ExpansionTile(
+              title: Text(DateFormat('dd/MM/yyyy').format(day.date)),
+              subtitle: Text(
+                'Ventas C\$ ${day.sales} • $differenceLabel'.replaceFirst('C\$ ', 'C\$'),
+              ),
+              children: [
+                ListTile(
+                  title: const Text('Gastos'),
+                  trailing: Text('C\$${day.expenses}'),
+                ),
+                ListTile(
+                  title: const Text('Esperado'),
+                  trailing: Text('C\$${day.expected}'),
+                ),
+                ListTile(
+                  title: const Text('Contado'),
+                  trailing: Text('C\$${day.actual}'),
+                ),
+                ListTile(
+                  title: const Text('Diferencia'),
+                  trailing: Text('C\$${day.difference}'),
+                ),
+                ListTile(
+                  title: const Text('Préstamos / retiros'),
+                  trailing: Text(
+                    'C\$${day.loans.fold<int>(0, (sum, loan) => sum + loan.amount)}',
+                  ),
+                ),
+                ListTile(
+                  title: const Text('Consumos'),
+                  trailing: Text(
+                    'C\$${day.consumptions.fold<int>(0, (sum, item) => sum + item.value)}',
+                  ),
+                ),
+                ListTile(
+                  title: const Text('Presentes al cierre'),
+                  subtitle: Text(ownersText),
+                  isThreeLine: day.closingOwners.isNotEmpty,
+                ),
+                if (day.closingObservation.trim().isNotEmpty)
+                  ListTile(
+                    title: const Text('Observación del cierre'),
+                    subtitle: Text(day.closingObservation),
+                  ),
+              ],
+            ),
+          );
+        }),
+        if (selectedDays.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text('No hay jornadas cerradas en este mes.'),
+            ),
+          ),
+      ],
+    );
+  }
+}
 class PdfReport {
   static Future<void> _saveAndShare(pw.Document document, String filename) async {
     final bytes = await document.save();
