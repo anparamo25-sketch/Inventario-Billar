@@ -163,7 +163,12 @@ jobs:
         run: |
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
-          apksigner verify --verbose "$APK"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::No se encontró apksigner en Android SDK."
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK"
           VERSION=$(sed -n 's/^version: //p' pubspec.yaml | tr -d ' ')
           BUILD="${VERSION##*+}"
           VERSION_NAME="${VERSION%%+*}"
