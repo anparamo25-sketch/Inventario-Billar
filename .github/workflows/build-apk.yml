@@ -145,12 +145,14 @@ jobs:
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
-          export PATH="${ANDROID_HOME}/build-tools/35.0.0:${ANDROID_HOME}/platform-tools:${PATH}"
-          apksigner verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
+          TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$TOOLS_DIR/apksigner"
+          test -x "$TOOLS_DIR/aapt"
+          "$TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
           APK_DIGEST=$(awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2; exit}' "$RUNNER_TEMP/apk-signature.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]')
           EXPECTED_DIGEST="6b8830aa2970f2d090420cb38d405bf0f1f16f2839727fcd4488043cf5faad46"
           test "$APK_DIGEST" = "$EXPECTED_DIGEST" || { echo "::error::La firma del APK no coincide con la clave permanente aprobada."; exit 1; }
-          aapt dump badging "$APK" | tee "$RUNNER_TEMP/apk-badging.txt"
+          "$TOOLS_DIR/aapt" dump badging "$APK" | tee "$RUNNER_TEMP/apk-badging.txt"
           VERSION=$(sed -n 's/^version: //p' pubspec.yaml | tr -d " '\\t\\r")
           BUILD="${VERSION##*+}"
           VERSION_NAME="${VERSION%%+*}"
