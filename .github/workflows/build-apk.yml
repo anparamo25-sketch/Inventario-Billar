@@ -101,7 +101,14 @@ jobs:
               }
           """
                   s = s.replace("android {", "android {" + addition, 1)
-                  s = 'def keystoreProperties = new Properties()\ndef keystorePropertiesFile = rootProject.file("key.properties")\nif (keystorePropertiesFile.exists()) { keystoreProperties.load(new FileInputStream(keystorePropertiesFile)) }\n\n' + s
+                  prefix = """def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+          }
+
+          """
+                  s = prefix + s
               s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
               p.write_text(s)
           elif kotlin.exists():
@@ -119,7 +126,14 @@ jobs:
               }
           """
                   s = s.replace("android {", "android {" + addition, 1)
-                  s = 'val keystoreProperties = java.util.Properties()\nval keystorePropertiesFile = rootProject.file("key.properties")\nif (keystorePropertiesFile.exists()) { keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile)) }\n\n' + s
+                  prefix = """val keystoreProperties = java.util.Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
+          }
+
+          """
+                  s = prefix + s
               s = s.replace('signingConfig = signingConfigs.getByName("debug")',
                             'signingConfig = signingConfigs.getByName("release")')
               p.write_text(s)
