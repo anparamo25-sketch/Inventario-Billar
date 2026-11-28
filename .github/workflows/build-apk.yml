@@ -57,7 +57,7 @@ jobs:
         run: flutter pub get
 
       - name: Analyze entire application
-        run: flutter analyze lib
+        run: dart analyze lib
 
       - name: Build release APK
         run: flutter build apk --release
