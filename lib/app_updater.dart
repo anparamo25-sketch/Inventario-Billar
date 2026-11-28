@@ -21,26 +21,32 @@ class AppUpdateInfo {
 }
 
 class AppUpdater {
-  static const String versionUrl =
-      'https://raw.githubusercontent.com/anparamo25-sketch/Inventario-Billar/main/pubspec.yaml';
+  // Se conserva el mecanismo dentro de la aplicación, pero la versión y la
+  // URL ahora proceden de un manifiesto independiente, como en Billares.
+  static const String updateManifestUrl =
+      'https://raw.githubusercontent.com/anparamo25-sketch/Inventario-Billar/main/update.json';
 
   static Future<String> _getText(String url) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
 
     try {
-      final request = await client.getUrl(Uri.parse(url));
-      request.headers.set(HttpHeaders.acceptHeader, 'text/plain');
-      request.headers.set(HttpHeaders.userAgentHeader, 'Inventario-Billar-Updater/1.1');
+      final uri = Uri.parse(url);
+      final request = await client.getUrl(uri);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Inventario-Billar-Updater/1.2',
+      );
       final response = await request.close();
 
       if (response.statusCode != HttpStatus.ok) {
         throw HttpException(
-          'HTTP ${response.statusCode} al consultar la actualización',
-          uri: Uri.parse(url),
+          'HTTP ${response.statusCode} al consultar las actualizaciones',
+          uri: uri,
         );
       }
-
       return await response.transform(utf8.decoder).join();
     } on SocketException catch (e) {
       throw Exception('Sin conexión a Internet: ${e.message}');
@@ -54,32 +60,43 @@ class AppUpdater {
   }
 
   static Future<AppUpdateInfo> check() async {
-    final pubspec = await _getText(versionUrl);
-
-    final versionMatch =
-        RegExp(r'^version:\s*([^+\s]+)\+(\d+)\s*$', multiLine: true)
-            .firstMatch(pubspec);
-
-    if (versionMatch == null) {
-      throw Exception('No se pudo leer la versión publicada.');
+    final manifestUri = Uri.parse(updateManifestUrl).replace(
+      queryParameters: {
+        'cache': DateTime.now().millisecondsSinceEpoch.toString(),
+      },
+    );
+    final raw = await _getText(manifestUri.toString());
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw Exception('El manifiesto de actualización no es válido.');
     }
 
-    final version = versionMatch.group(1)!;
-    final build = int.tryParse(versionMatch.group(2)!) ?? 0;
-
-    if (build <= 0) {
-      throw Exception('La versión publicada no tiene un build válido.');
+    final versionValue = decoded['version'];
+    final downloadValue = decoded['downloadUrl'] ?? decoded['apk_url'];
+    if (versionValue is! String || downloadValue is! String) {
+      throw Exception('Faltan la versión o la URL del APK en update.json.');
     }
 
-    final assetName = 'Inventario-Billar-v$version-build$build.apk';
-    final downloadUrl =
-        'https://github.com/anparamo25-sketch/Inventario-Billar/releases/download/v$version/$assetName';
+    final match = RegExp(r'^([^+\\s]+)\\+(\\d+)$').firstMatch(versionValue);
+    if (match == null) {
+      throw Exception('La versión publicada debe tener formato versión+build.');
+    }
+    final version = match.group(1)!;
+    final build = int.tryParse(match.group(2)!) ?? 0;
+    final downloadUri = Uri.tryParse(downloadValue);
+
+    if (build <= 0 ||
+        downloadUri == null ||
+        downloadUri.scheme != 'https' ||
+        downloadUri.host != 'github.com') {
+      throw Exception('Los datos de actualización no son seguros o válidos.');
+    }
 
     return AppUpdateInfo(
       version: version,
       build: build,
-      downloadUrl: downloadUrl,
-      assetName: assetName,
+      downloadUrl: downloadUri.toString(),
+      assetName: 'Inventario-Billar-v$version-build$build.apk',
     );
   }
 
@@ -120,7 +137,7 @@ class AppUpdater {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Nueva actualización disponible'),
           content: Text(
-            'Versión ${update.version} (build ${update.build}) está disponible.\n\n'
+            'Versión ${update.version} (build ${update.build}) está disponible.\\n\\n'
             'La actualización se descargará y después se abrirá el instalador de Android.',
           ),
           actions: [
@@ -143,22 +160,19 @@ class AppUpdater {
       );
 
       final directory = await getTemporaryDirectory();
-      final apkPath = '${directory.path}/${update.assetName}';
+      final apkPath = '${directory.path}/Inventario-Billar-update.apk';
       final file = File(apkPath);
-
-      if (await file.exists()) {
-        await file.delete();
-      }
+      if (await file.exists()) await file.delete();
 
       final client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 30);
-
       try {
         final request = await client.getUrl(Uri.parse(update.downloadUrl));
         request.headers.set(
           HttpHeaders.userAgentHeader,
-          'Inventario-Billar-Updater/1.1',
+          'Inventario-Billar-Updater/1.2',
         );
+        request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
         final response = await request.close();
 
         if (response.statusCode != HttpStatus.ok) {
@@ -172,14 +186,19 @@ class AppUpdater {
         await response.pipe(sink);
         await sink.flush();
         await sink.close();
+
+        if (!await file.exists() || await file.length() < 1024 * 1024) {
+          throw const HttpException('El APK descargado está incompleto o no es válido.');
+        }
       } finally {
         client.close(force: true);
       }
 
       if (!context.mounted) return;
-
       messenger.showSnackBar(
-        const SnackBar(content: Text('Descarga terminada. Abriendo instalador...')),
+        const SnackBar(
+          content: Text('Descarga terminada. Abriendo instalador...'),
+        ),
       );
 
       final result = await OpenFilex.open(
@@ -188,19 +207,15 @@ class AppUpdater {
       );
 
       if (!context.mounted) return;
-
       if (result.type != ResultType.done) {
         messenger.showSnackBar(
           SnackBar(
-            content: Text(
-              'No se pudo abrir el instalador: ${result.message}',
-            ),
+            content: Text('No se pudo abrir el instalador: ${result.message}'),
           ),
         );
       }
     } catch (e) {
       if (!context.mounted) return;
-
       messenger.showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 6),
