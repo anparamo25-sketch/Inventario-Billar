@@ -5,8 +5,6 @@ on:
     branches:
       - main
     paths-ignore:
-      - ".github/workflows/build-apk.yml"
-      - "lib/app_updater.dart"
       - "update.json"
   workflow_dispatch:
 
@@ -19,14 +17,16 @@ concurrency:
 
 jobs:
   build:
-    name: Analyze, Sign, Build and Publish APK
+    name: Analyze, Build and Publish APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: true
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -41,137 +41,90 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Validate permanent signing secrets
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Falta el secret de GitHub: $name. Configura los cuatro secretos antes de publicar APK."
-              exit 1
-            fi
-          done
-
       - name: Create Android platform files if needed
         shell: bash
         run: |
+          set -euo pipefail
           if [ ! -d android ]; then
             flutter create --platforms=android --project-name inventario_billar .
           fi
+          test -f android/app/build.gradle.kts || test -f android/app/build.gradle
 
-      - name: Configure permanent Android release signing
+      - name: Configure release build like Billares Don Miguel
         shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release-keystore.jks
-          cat > android/key.properties <<EOF
-          storeFile=release-keystore.jks
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
-          keyPassword=$ANDROID_KEY_PASSWORD
-          EOF
           python3 <<'PY'
           from pathlib import Path
+          import re
 
-          groovy = Path("android/app/build.gradle")
           kotlin = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
 
-          if groovy.exists():
-              p = groovy
-              s = p.read_text()
-              if "signingConfigs {" not in s:
-                  addition = """
-              signingConfigs {
-                  release {
-                      storeFile rootProject.file(keystoreProperties["storeFile"])
-                      storePassword keystoreProperties["storePassword"]
-                      keyAlias keystoreProperties["keyAlias"]
-                      keyPassword keystoreProperties["keyPassword"]
-                  }
-              }
-          """
-                  s = s.replace("android {", "android {" + addition, 1)
-                  prefix = """def keystoreProperties = new Properties()
-          def keystorePropertiesFile = rootProject.file("key.properties")
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-          }
-
-          """
-                  s = prefix + s
-              s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
-              p.write_text(s)
-          elif kotlin.exists():
-              p = kotlin
-              s = p.read_text()
-              if 'create("release")' not in s:
-                  addition = """
-              signingConfigs {
-                  create("release") {
-                      storeFile = rootProject.file(keystoreProperties["storeFile"] as String)
-                      storePassword = keystoreProperties["storePassword"] as String
-                      keyAlias = keystoreProperties["keyAlias"] as String
-                      keyPassword = keystoreProperties["keyPassword"] as String
-                  }
-              }
-          """
-                  s = s.replace("android {", "android {" + addition, 1)
-                  prefix = """val keystoreProperties = java.util.Properties()
-          val keystorePropertiesFile = rootProject.file("key.properties")
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
-          }
-
-          """
-                  s = prefix + s
-              s = s.replace('signingConfig = signingConfigs.getByName("debug")',
-                            'signingConfig = signingConfigs.getByName("release")')
-              p.write_text(s)
+          if kotlin.exists():
+              path = kotlin
+              source = path.read_text()
+              pattern = r'(release\s*\{)'
+              replacement = r'\1\n            signingConfig = signingConfigs.getByName("debug")'
+              if 'signingConfig = signingConfigs.getByName("debug")' not in source:
+                  if re.search(pattern, source):
+                      source = re.sub(pattern, replacement, source, count=1)
+                  else:
+                      raise SystemExit("No se encontró buildTypes.release en build.gradle.kts")
+              path.write_text(source)
+          elif groovy.exists():
+              path = groovy
+              source = path.read_text()
+              if "signingConfig signingConfigs.debug" not in source:
+                  if re.search(r'release\s*\{', source):
+                      source = re.sub(
+                          r'(release\s*\{)',
+                          r'\1\n            signingConfig signingConfigs.debug',
+                          source,
+                          count=1,
+                      )
+                  else:
+                      raise SystemExit("No se encontró buildTypes.release en build.gradle")
+              path.write_text(source)
           else:
-              raise SystemExit("No se encontró android/app/build.gradle ni build.gradle.kts")
+              raise SystemExit("No existe el archivo Gradle de Android")
           PY
+          grep -R -n 'signingConfig.*signingConfigs.*debug' android/app/build.gradle*
 
       - name: Enable network and APK installation permissions
         shell: bash
         run: |
+          set -euo pipefail
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.INTERNET"/>' "$MANIFEST"
-          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' "$MANIFEST"
+          grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.INTERNET" />' "$MANIFEST"
+          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' "$MANIFEST"
 
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Analyze entire application
+      - name: Analyze application
         run: dart analyze lib
 
-      - name: Build signed release APK
+      - name: Build release APK using the Billares Don Miguel signing configuration
         run: flutter build apk --release
 
-      - name: Verify APK signature and read application version
+      - name: Verify APK and read application version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::No se encontró apksigner en Android SDK."
-            exit 1
-          fi
+          test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
           VERSION=$(sed -n 's/^version: //p' pubspec.yaml | tr -d ' ')
           BUILD="${VERSION##*+}"
           VERSION_NAME="${VERSION%%+*}"
+          if ! [[ "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "::error::El build number de pubspec.yaml no es válido."
+            exit 1
+          fi
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
@@ -202,25 +155,27 @@ jobs:
           APK="Inventario-Billar-v$VERSION-build$BUILD.apk"
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
-            gh release edit "$TAG" --repo "${{ github.repository }}" --title "Inventario Billar $VERSION" --notes "Versión $VERSION (build $BUILD). APK firmado con la clave permanente de publicación. Actualización desde la aplicación."
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "Inventario Billar $VERSION" --notes "Versión $VERSION (build $BUILD). Actualización desde la aplicación."
           else
             gh release create "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt \
               --repo "${{ github.repository }}" \
               --title "Inventario Billar $VERSION" \
-              --notes "Versión $VERSION (build $BUILD). APK firmado con la clave permanente de publicación. Actualización desde la aplicación." \
+              --notes "Versión $VERSION (build $BUILD). Actualización desde la aplicación." \
               --latest
           fi
 
       - name: Publish update.json manifest
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os
-          version = os.environ["VERSION"]
-          build = os.environ["BUILD"]
+          python3 <<'PY'
+          import json
+          import os
           manifest = {
-              "version": f"{version}+{build}",
+              "version": f"{os.environ['VERSION']}+{os.environ['BUILD']}",
               "downloadUrl": "https://github.com/anparamo25-sketch/Inventario-Billar/releases/latest/download/Inventario-Billar-latest.apk",
               "assetName": "Inventario-Billar-latest.apk"
           }
@@ -235,6 +190,3 @@ jobs:
             git commit -m "chore: actualizar manifiesto de versión publicada"
             git push origin HEAD:main
           fi
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          BUILD: ${{ steps.version.outputs.build }}
