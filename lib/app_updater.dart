@@ -83,7 +83,7 @@ class AppUpdater {
 
     // Compatible con el manifiesto usado en Billares Don Miguel.
     final published = (manifest['version'] ?? '').toString().trim();
-    final match = RegExp(r'^(\\d+(?:\\.\\d+)*)\\+(\\d+)$')
+    final match = RegExp(r'^(\d+(?:\.\d+)*)\+(\d+)$')
         .firstMatch(published);
     if (match == null) {
       throw Exception('update.json debe incluir version con formato x.y.z+build.');
