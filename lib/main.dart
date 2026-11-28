@@ -304,7 +304,8 @@ class _CloseState extends State<ClosePage> {
           for (final product in widget.p) {
             final remaining =
                 int.tryParse(widget.c[product.name]!.text) ?? -1;
-            if (remaining < 0 || remaining > product.freezer) {
+            final available = product.destination == 'libre' ? product.freeInitial : product.freezer;
+            if (remaining < 0 || remaining > available) {
               return;
             }
             result[product.name] = remaining;
@@ -315,8 +316,9 @@ class _CloseState extends State<ClosePage> {
           for (final cigarette in widget.cigs) {
             final name = cigarette['name'].toString();
             final remaining = int.tryParse(cigC[name]!.text) ?? -1;
-            final available =
-                int.tryParse('${cigarette['stock'] ?? 0}') ?? 0;
+            final opening = int.tryParse('${cigarette['opening'] ?? 0}') ?? 0;
+            final entries = int.tryParse('${cigarette['entries'] ?? 0}') ?? 0;
+            final available = opening + entries;
 
             if (remaining < 0 || remaining > available) {
               return;
@@ -333,13 +335,13 @@ class _CloseState extends State<ClosePage> {
       ),
     );
 
-    return Scaffold(
+    return PopScope(canPop:false,child:Scaffold(
       appBar: AppBar(title: const Text('Cierre de jornada')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: children,
       ),
-    );
+    ));
   }
 }
 
