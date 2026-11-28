@@ -98,7 +98,7 @@ jobs:
 
           """
                   s = block + s
-                  s = re.sub(r'android\\s*\\{', '''android {
+                  s = re.sub(r'android\s*\{', '''android {
               signingConfigs {
                   release {
                       storeFile file(keystoreProperties["storeFile"])
@@ -108,9 +108,9 @@ jobs:
                   }
               }
           ''', s, count=1)
-              s, n = re.subn(r'signingConfig\\s+signingConfigs\\.debug', 'signingConfig signingConfigs.release', s)
+              s, n = re.subn(r'signingConfig\s+signingConfigs\.debug', 'signingConfig signingConfigs.release', s)
               if n == 0 and "signingConfigs.release" not in s:
-                  s = s.replace("buildTypes {", 'buildTypes {\\n        release { signingConfig signingConfigs.release }', 1)
+                  s = s.replace("buildTypes {", 'buildTypes {\n        release { signingConfig signingConfigs.release }', 1)
               p.write_text(s)
           elif kotlin.exists():
               p = kotlin
@@ -125,7 +125,7 @@ jobs:
 
           '''
                   s = block + s
-                  s = re.sub(r'android\\s*\\{', '''android {
+                  s = re.sub(r'android\s*\{', '''android {
               signingConfigs {
                   create("release") {
                       storeFile = file(keystoreProperties["storeFile"] as String)
@@ -138,7 +138,7 @@ jobs:
               s = s.replace('signingConfig = signingConfigs.getByName("debug")',
                             'signingConfig = signingConfigs.getByName("release")')
               if 'signingConfig = signingConfigs.getByName("release")' not in s:
-                  s = s.replace('buildTypes {', 'buildTypes {\\n        getByName("release") { signingConfig = signingConfigs.getByName("release") }', 1)
+                  s = s.replace('buildTypes {', 'buildTypes {\n        getByName("release") { signingConfig = signingConfigs.getByName("release") }', 1)
               p.write_text(s)
           else:
               raise SystemExit("No se encontró android/app/build.gradle ni build.gradle.kts")
@@ -148,8 +148,8 @@ jobs:
         shell: bash
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\\    <uses-permission android:name="android.permission.INTERNET"/>' "$MANIFEST"
-          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' "$MANIFEST"
+          grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.INTERNET"/>' "$MANIFEST"
+          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' "$MANIFEST"
 
       - name: Get dependencies
         run: flutter pub get
@@ -202,10 +202,10 @@ jobs:
             gh release upload "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
             gh release edit "$TAG" --repo "${{ github.repository }}" --title "Inventario Billar $VERSION" --notes "Versión $VERSION (build $BUILD). APK firmado con la clave permanente de publicación. Actualización desde la aplicación."
           else
-            gh release create "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt \\
-              --repo "${{ github.repository }}" \\
-              --title "Inventario Billar $VERSION" \\
-              --notes "Versión $VERSION (build $BUILD). APK firmado con la clave permanente de publicación. Actualización desde la aplicación." \\
+            gh release create "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt \
+              --repo "${{ github.repository }}" \
+              --title "Inventario Billar $VERSION" \
+              --notes "Versión $VERSION (build $BUILD). APK firmado con la clave permanente de publicación. Actualización desde la aplicación." \
               --latest
           fi
 
@@ -224,7 +224,7 @@ jobs:
           }
           with open("update.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, separators=(",", ":"))
-              f.write("\\n")
+              f.write("\n")
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
