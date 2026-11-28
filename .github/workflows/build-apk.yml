@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - update.json
   workflow_dispatch:
 
 permissions:
@@ -15,12 +17,28 @@ concurrency:
 
 jobs:
   build:
-    name: Analyze, Build and Publish APK
+    name: Analyze, Sign, Verify and Publish APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Require permanent Android signing secrets
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" || { echo "::error::Falta ANDROID_KEYSTORE_BASE64"; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::Falta ANDROID_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::Falta ANDROID_KEY_ALIAS"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::Falta ANDROID_KEY_PASSWORD"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/inventario-billar-release.jks"
+          test -s "$RUNNER_TEMP/inventario-billar-release.jks"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -38,20 +56,68 @@ jobs:
       - name: Create Android platform files if needed
         shell: bash
         run: |
+          set -euo pipefail
           if [ ! -d android ]; then
             flutter create --platforms=android --project-name inventario_billar .
           fi
+          test -f android/app/build.gradle
+
+      - name: Configure permanent release signing
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > android/key.properties <<EOF
+          storeFile=$RUNNER_TEMP/inventario-billar-release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          s = p.read_text()
+          if "signingConfigs {" in s and "signingConfigs.release" in s:
+              raise SystemExit("El archivo ya contiene configuración release; revisar manualmente.")
+          marker = "android {"
+          if marker not in s:
+              raise SystemExit("No se encontró el bloque android en build.gradle.")
+          signing = """
+              signingConfigs {
+                  release {
+                      def props = new Properties()
+                      def propsFile = rootProject.file("key.properties")
+                      if (!propsFile.exists()) throw new GradleException("Falta android/key.properties")
+                      props.load(new FileInputStream(propsFile))
+                      storeFile file(props["storeFile"])
+                      storePassword props["storePassword"]
+                      keyAlias props["keyAlias"]
+                      keyPassword props["keyPassword"]
+                  }
+              }
+          """
+          s = s.replace(marker, marker + signing, 1)
+          old = "signingConfig = signingConfigs.debug"
+          if old in s:
+              s = s.replace(old, "signingConfig = signingConfigs.release", 1)
+          elif "signingConfig signingConfigs.debug" in s:
+              s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release", 1)
+          else:
+              raise SystemExit("No se encontró la firma debug predeterminada para sustituir.")
+          p.write_text(s)
+          PY
+          grep -q 'signingConfigs.release' android/app/build.gradle
 
       - name: Enable network and APK installation permissions
         shell: bash
         run: |
+          set -euo pipefail
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.INTERNET"/>' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
-            sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' "$MANIFEST"
-          fi
+          grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.INTERNET" />' "$MANIFEST"
+          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST" || sed -i '/<manifest[^>]*>/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' "$MANIFEST"
 
       - name: Get dependencies
         run: flutter pub get
@@ -59,45 +125,68 @@ jobs:
       - name: Analyze entire application
         run: dart analyze lib
 
-      - name: Build release APK
+      - name: Build signed release APK
         run: flutter build apk --release
+
+      - name: Verify APK signature and package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          export PATH="${ANDROID_HOME}/build-tools/35.0.0:${ANDROID_HOME}/platform-tools:${PATH}"
+          apksigner verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
+          grep -q "Signer #1 certificate SHA-256 digest" "$RUNNER_TEMP/apk-signature.txt"
+          aapt dump badging "$APK" | tee "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionCode='121'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='1.1.10'" "$RUNNER_TEMP/apk-badging.txt"
 
       - name: Read application version
         id: version
         shell: bash
         run: |
-          VERSION=$(sed -n 's/^version: //p' pubspec.yaml | tr -d ' ')
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version: //p' pubspec.yaml | tr -d " '\''")
           BUILD="${VERSION##*+}"
           VERSION_NAME="${VERSION%%+*}"
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Rename APK for release
+      - name: Prepare APK release files
+        shell: bash
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk "Inventario-Billar-v${{ steps.version.outputs.version }}-build${{ steps.version.outputs.build }}.apk"
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          cp "$APK" "Inventario-Billar-v${{ steps.version.outputs.version }}-build${{ steps.version.outputs.build }}.apk"
+          cp "$APK" Inventario-Billar-latest.apk
+          sha256sum Inventario-Billar-*.apk > SHA256SUMS.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Inventario-Billar-release
-          path: Inventario-Billar-v${{ steps.version.outputs.version }}-build${{ steps.version.outputs.build }}.apk
+          path: |
+            Inventario-Billar-v${{ steps.version.outputs.version }}-build${{ steps.version.outputs.build }}.apk
+            SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish GitHub Release for in-app updates
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
           APK="Inventario-Billar-v${{ steps.version.outputs.version }}-build${{ steps.version.outputs.build }}.apk"
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --repo "${{ github.repository }}" --clobber
+            gh release upload "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$APK" Inventario-Billar-latest.apk SHA256SUMS.txt \
               --repo "${{ github.repository }}" \
               --title "Inventario Billar ${{ steps.version.outputs.version }}" \
-              --notes "Versión ${{ steps.version.outputs.version }} (build ${{ steps.version.outputs.build }}). Publicación oficial para actualización desde la aplicación." \
+              --notes "Versión ${{ steps.version.outputs.version }} (build ${{ steps.version.outputs.build }}). APK firmado con clave permanente." \
               --latest
           fi
