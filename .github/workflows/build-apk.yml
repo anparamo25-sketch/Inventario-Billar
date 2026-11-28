@@ -82,23 +82,15 @@ jobs:
           EOF
           python3 <<'PY'
           from pathlib import Path
-          import re
+
           groovy = Path("android/app/build.gradle")
           kotlin = Path("android/app/build.gradle.kts")
+
           if groovy.exists():
               p = groovy
               s = p.read_text()
               if "signingConfigs {" not in s:
-                  block = """
-          def keystoreProperties = new Properties()
-          def keystorePropertiesFile = rootProject.file("key.properties")
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-          }
-
-          """
-                  s = block + s
-                  s = re.sub(r'android\s*\{', '''android {
+                  addition = """
               signingConfigs {
                   release {
                       storeFile file(keystoreProperties["storeFile"])
@@ -106,25 +98,17 @@ jobs:
                       keyAlias keystoreProperties["keyAlias"]
                       keyPassword keystoreProperties["keyPassword"]
                   }
-          ''', s, count=1)
-              s, n = re.subn(r'signingConfig\s+signingConfigs\.debug', 'signingConfig signingConfigs.release', s)
-              if n == 0 and "signingConfigs.release" not in s:
-                  s = s.replace("buildTypes {", 'buildTypes {\n        release { signingConfig signingConfigs.release }', 1)
+              }
+          """
+                  s = s.replace("android {", "android {" + addition, 1)
+                  s = 'def keystoreProperties = new Properties()\\ndef keystorePropertiesFile = rootProject.file("key.properties")\\nif (keystorePropertiesFile.exists()) { keystoreProperties.load(new FileInputStream(keystorePropertiesFile)) }\\n\\n' + s
+              s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
               p.write_text(s)
           elif kotlin.exists():
               p = kotlin
               s = p.read_text()
               if 'create("release")' not in s:
-                  block = '''
-          val keystoreProperties = java.util.Properties()
-          val keystorePropertiesFile = rootProject.file("key.properties")
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
-          }
-
-          '''
-                  s = block + s
-                  s = re.sub(r'android\s*\{', '''android {
+                  addition = """
               signingConfigs {
                   create("release") {
                       storeFile = file(keystoreProperties["storeFile"] as String)
@@ -133,11 +117,11 @@ jobs:
                       keyPassword = keystoreProperties["keyPassword"] as String
                   }
               }
-          ''', s, count=1)
+          """
+                  s = s.replace("android {", "android {" + addition, 1)
+                  s = 'val keystoreProperties = java.util.Properties()\\nval keystorePropertiesFile = rootProject.file("key.properties")\\nif (keystorePropertiesFile.exists()) { keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile)) }\\n\\n' + s
               s = s.replace('signingConfig = signingConfigs.getByName("debug")',
                             'signingConfig = signingConfigs.getByName("release")')
-              if 'signingConfig = signingConfigs.getByName("release")' not in s:
-                  s = s.replace('buildTypes {', 'buildTypes {\n        getByName("release") { signingConfig = signingConfigs.getByName("release") }', 1)
               p.write_text(s)
           else:
               raise SystemExit("No se encontró android/app/build.gradle ni build.gradle.kts")
