@@ -46,6 +46,19 @@ static Future<List<Map<String,dynamic>>> expensesForDate(DateTime date) async {
     return d!=null&&!d.isBefore(start)&&d.isBefore(end);
   }).toList();
 }
+static Future<void> addServicePayment(Map<String,dynamic> payment) async {
+  final all = await _list('feature_services');
+  all.add(payment);
+  await _save('feature_services', all);
+}
+static Future<List<Map<String,dynamic>>> allServices() async => _list('feature_services');
+static Future<List<Map<String,dynamic>>> servicesForPeriod(DateTime start, DateTime end) async {
+  final all = await allServices();
+  return all.where((payment) {
+    final paidAt = DateTime.tryParse(payment['paidAt']?.toString() ?? '');
+    return paidAt != null && !paidAt.isBefore(start) && paidAt.isBefore(end);
+  }).toList();
+}
 static Future<void> resetDay()async{final p=await _p;await _save('feature_expenses',[]);final cigs=await _list('feature_cigarettes');final opening=<String,int>{for(final c in cigs)c['name']:(int.tryParse('${c['stock']??0}')??0)};await p.setString('feature_cigarette_entries',jsonEncode(<String,int>{}));await p.setString('feature_cigarette_opening',jsonEncode(opening));}
 }
 class FeatureHubPage extends StatefulWidget{final List<FeatureProduct> products;final void Function(String,int) onWarehouseAdd;final VoidCallback onChanged;const FeatureHubPage({super.key,required this.products,required this.onWarehouseAdd,required this.onChanged});@override State<FeatureHubPage> createState()=>_FeatureHubState();}
@@ -118,4 +131,171 @@ class _FeatureHubState extends State<FeatureHubPage>{
  Widget ordersTab()=>ListView(padding:const EdgeInsets.all(16),children:[FilledButton.icon(onPressed:addOrder,icon:const Icon(Icons.add_shopping_cart),label:const Text('Registrar pedido')),const SizedBox(height:12),...orders.reversed.map((o)=>Card(child:ListTile(onTap:()=>showOrderDetails(o),title:Text((o['supplier']??'').toString().isEmpty?'Pedido':'Pedido — ${o['supplier']}'),subtitle:Text("Pagado C\${o['paid']} • Toca para ver el detalle"),trailing:const Icon(Icons.receipt_long)))),if(orders.isEmpty)const Text('No hay pedidos registrados.')]);
  Widget cigTab()=>ListView(padding:const EdgeInsets.all(16),children:[FilledButton.icon(onPressed:addCigarette,icon:const Icon(Icons.add),label:const Text('Agregar producto de cigarros')),const SizedBox(height:12),...cigs.map((c)=>Card(child:ListTile(title:Text(c['name']),subtitle:Text('Existencia: ${c['stock']} • Inicial: ${opening[c['name']]??c['stock']} • Entradas: ${entries[c['name']]??0}'),trailing:Text('C\$${c['price']}'))))]);
  @override Widget build(BuildContext context){if(loading)return const Scaffold(body:Center(child:CircularProgressIndicator()));final pages=[ordersTab(),expensesTab(),cigTab()];return Scaffold(appBar:AppBar(title:const Text('Pedidos, gastos y cigarros')),body:pages[tab],bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(i)=>setState(()=>tab=i),destinations:const[NavigationDestination(icon:Icon(Icons.inventory_2),label:'Pedidos'),NavigationDestination(icon:Icon(Icons.money_off),label:'Gastos'),NavigationDestination(icon:Icon(Icons.smoking_rooms),label:'Cigarros')]));}
+}
+
+
+class ServicesPage extends StatefulWidget {
+  const ServicesPage({super.key});
+  @override
+  State<ServicesPage> createState() => _ServicesPageState();
+}
+
+class _ServicesPageState extends State<ServicesPage> {
+  bool loading = true;
+  List<Map<String,dynamic>> payments = [];
+  static const services = <String,IconData>{
+    'Luz eléctrica': Icons.lightbulb_outline,
+    'Agua': Icons.water_drop_outlined,
+    'Internet': Icons.wifi,
+  };
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    payments = await FeatureStore.allServices();
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> register(String service) async {
+    final amount = TextEditingController();
+    DateTime receiptMonth = DateTime(DateTime.now().year, DateTime.now().month);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Pago de ' + service),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amount,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: false),
+                  decoration: const InputDecoration(
+                    labelText: 'Monto pagado',
+                    prefixText: 'C\$ ',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.calendar_month),
+                  title: const Text('Mes del recibo'),
+                  subtitle: Text(DateFormat('MMMM yyyy','es').format(receiptMonth)),
+                  trailing: const Icon(Icons.edit_calendar),
+                  onTap: () async {
+                    final chosen = await showDatePicker(
+                      context: dialogContext,
+                      initialDate: receiptMonth,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2100),
+                      initialDatePickerMode: DatePickerMode.year,
+                      helpText: 'Selecciona el mes del recibo',
+                    );
+                    if (chosen != null) {
+                      setDialogState(() => receiptMonth = DateTime(chosen.year, chosen.month));
+                    }
+                  },
+                ),
+                const SizedBox(height: 6),
+                const Text('El gasto se asignará a la quincena en que guardes el pago, no al mes del recibo.'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext,false), child: const Text('Cancelar')),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogContext,true),
+              icon: const Icon(Icons.save),
+              label: const Text('Guardar pago'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final value = int.tryParse(amount.text.trim()) ?? 0;
+    amount.dispose();
+    if (saved != true || value <= 0) return;
+    await FeatureStore.addServicePayment({
+      'service': service,
+      'amount': value,
+      'receiptMonth': DateFormat('yyyy-MM').format(receiptMonth),
+      'paidAt': DateTime.now().toIso8601String(),
+    });
+    await load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final columns = width >= 560 ? 3 : 1;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Servicios básicos')),
+      body: loading
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text('Registrar un pago', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 6),
+              const Text('Selecciona el servicio y registra el monto y el mes del recibo.'),
+              const SizedBox(height: 16),
+              GridView.count(
+                crossAxisCount: columns,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: width >= 560 ? 1.65 : 2.8,
+                children: services.entries.map((entry) => Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => register(entry.key),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          CircleAvatar(radius: 25, child: Icon(entry.value,size:27)),
+                          const SizedBox(width: 14),
+                          Expanded(child: Text(entry.key,style: const TextStyle(fontSize:17,fontWeight:FontWeight.w600))),
+                          const Icon(Icons.add_circle_outline),
+                        ],
+                      ),
+                    ),
+                  ),
+                )).toList(),
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(child: Text('Pagos registrados',style: Theme.of(context).textTheme.titleLarge)),
+                  Text(payments.length.toString()),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (payments.isEmpty)
+                const Card(child: Padding(padding: EdgeInsets.all(20),child: Center(child: Text('Todavía no hay pagos registrados.')))),
+              ...payments.reversed.map((payment) {
+                final paidAt = DateTime.tryParse(payment['paidAt']?.toString() ?? '');
+                final receipt = payment['receiptMonth']?.toString() ?? '';
+                final month = DateTime.tryParse(receipt + '-01');
+                final service = payment['service']?.toString() ?? 'Servicio';
+                return Card(
+                  child: ListTile(
+                    leading: CircleAvatar(child: Icon(services[service] ?? Icons.receipt_long)),
+                    title: Text(service),
+                    subtitle: Text('Recibo: ' + (month == null ? receipt : DateFormat('MMMM yyyy','es').format(month)) +
+                      (paidAt == null ? '' : ' • Pagado: ' + DateFormat('dd/MM/yyyy').format(paidAt))),
+                    trailing: Text('C\$' + (payment['amount'] ?? 0).toString(),style: const TextStyle(fontWeight:FontWeight.bold,fontSize:16)),
+                  ),
+                );
+              }),
+            ],
+          ),
+    );
+  }
 }
