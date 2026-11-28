@@ -157,6 +157,8 @@ class _ServicesPageState extends State<ServicesPage> {
     if (mounted) setState(() => loading = false);
   }
 
+  String monthLabel(DateTime date) => const ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][date.month - 1] + ' ' + date.year.toString();
+
   Future<void> register(String service) async {
     final amount = TextEditingController();
     DateTime receiptMonth = DateTime(DateTime.now().year, DateTime.now().month);
@@ -185,7 +187,7 @@ class _ServicesPageState extends State<ServicesPage> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.calendar_month),
                   title: const Text('Mes del recibo'),
-                  subtitle: Text(DateFormat('MMMM yyyy','es').format(receiptMonth)),
+                  subtitle: Text(monthLabel(receiptMonth)),
                   trailing: const Icon(Icons.edit_calendar),
                   onTap: () async {
                     final chosen = await showDatePicker(
@@ -288,7 +290,7 @@ class _ServicesPageState extends State<ServicesPage> {
                   child: ListTile(
                     leading: CircleAvatar(child: Icon(services[service] ?? Icons.receipt_long)),
                     title: Text(service),
-                    subtitle: Text('Recibo: ' + (month == null ? receipt : DateFormat('MMMM yyyy','es').format(month)) +
+                    subtitle: Text('Recibo: ' + (month == null ? receipt : monthLabel(month)) +
                       (paidAt == null ? '' : ' • Pagado: ' + DateFormat('dd/MM/yyyy').format(paidAt))),
                     trailing: Text('C\$' + (payment['amount'] ?? 0).toString(),style: const TextStyle(fontWeight:FontWeight.bold,fontSize:16)),
                   ),
