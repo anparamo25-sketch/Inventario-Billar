@@ -106,7 +106,6 @@ jobs:
                       keyAlias keystoreProperties["keyAlias"]
                       keyPassword keystoreProperties["keyPassword"]
                   }
-              }
           ''', s, count=1)
               s, n = re.subn(r'signingConfig\s+signingConfigs\.debug', 'signingConfig signingConfigs.release', s)
               if n == 0 and "signingConfigs.release" not in s:
